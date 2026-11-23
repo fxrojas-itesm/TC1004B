@@ -385,6 +385,24 @@ sudo systemctl set-default graphical.target
 sudo systemctl enable --now lightdm
 ```
 
+### 4. (Optional) Disable Docker to Reclaim Extra RAM
+
+If your MPU workloads run natively on host Python (for example, **Wi-Fi**, **MQTT**, and the **Arduino Router Bridge** without Arduino App Lab containers), you can also disable `docker.service`, `docker.socket`, and `containerd.service` to free additional RAM and speed up boot:
+
+```bash
+# Disable and stop Docker and containerd immediately
+sudo systemctl disable --now docker.socket docker.service containerd.service
+```
+
+*(Note: If you plan to extract `arduino.app_utils` from the local Docker image for native host Python, perform that extraction first before disabling Docker.)*
+
+**Re-enabling Docker (Rollback):**
+If you later decide to run Arduino App Lab or Docker containers again, re-enable the services over SSH:
+
+```bash
+sudo systemctl enable --now containerd.service docker.socket docker.service
+```
+
 ---
 
 ## Part 4: Cloning & Backup (Creating a "Configured Image" & Restoring to Other Boards)
@@ -731,7 +749,7 @@ ssh-copy-id arduino@uno-q.local
 
 ### 3. Configure VSCode Tasks (`.vscode/tasks.json`)
 
-Create or update `.vscode/tasks.json` in your `/workspace/arduino-uno-q` workspace. This configuration compiles the currently open sketch in **Dynamic link mode** (`arduino:zephyr:unoq`) and uses `scp` and `ssh` to flash the `.elf-zsk.bin` payload onto the microcontroller:
+Create or update `.vscode/tasks.json` in your `/workspace/arduino-uno-q` workspace. This configuration compiles and uploads STM32 sketches in **Dynamic link mode** (`arduino:zephyr:unoq`) and lets you run MPU Python scripts directly on the board over SSH from the same workspace:
 
 ```json
 {
@@ -764,16 +782,55 @@ Create or update `.vscode/tasks.json` in your `/workspace/arduino-uno-q` workspa
                 "panel": "new"
             },
             "problemMatcher": []
+        },
+        {
+            "label": "Arduino UNO Q: Run Current Python Script via SSH",
+            "type": "shell",
+            "command": "ssh arduino@192.168.7.1 \"mkdir -p ~/unoq_scripts\" && scp \"${file}\" arduino@192.168.7.1:~/unoq_scripts/\"${fileBasename}\" && ssh -t arduino@192.168.7.1 \"python3 -u ~/unoq_scripts/'${fileBasename}'\"",
+            "presentation": {
+                "reveal": "always",
+                "panel": "new"
+            },
+            "problemMatcher": []
         }
     ]
 }
 ```
 *(Note: If using Wi-Fi instead of Ethernet-over-USB, simply change `arduino@192.168.7.1` to `arduino@uno-q.local`).*
 
-### 4. Running Build & Upload Tasks in VSCode
-1. Open your `.ino` sketch file in VSCode (e.g., `led/led.ino`).
-2. **To Compile Only:** Press **`Ctrl + Shift + B`** (runs the default build task `Arduino UNO Q: Compile Current Sketch (Dynamic)`).
-3. **To Compile & Upload:** Open the Command Palette (`Ctrl + Shift + P`), select **Tasks: Run Task**, and choose **`Arduino UNO Q: Upload via SSH (Dynamic)`**.
+### 4. (Optional) Enable Python IntelliSense in WSL for `arduino.app_utils`
+
+If you edit MPU Python scripts (e.g., `from arduino.app_utils import App, Bridge`) inside your WSL workspace, copy the board's native `arduino` and `msgpack` modules once into `/opt/arduino-uno-q-tools/python-stubs/` so VSCode's Python extension (Pylance) provides full autocomplete and type hints with no unresolved-import warnings:
+
+```bash
+mkdir -p /opt/arduino-uno-q-tools/python-stubs
+scp -r arduino@192.168.7.1:/usr/local/lib/python3.13/dist-packages/arduino /opt/arduino-uno-q-tools/python-stubs/
+scp -r arduino@192.168.7.1:/usr/local/lib/python3.13/dist-packages/msgpack /opt/arduino-uno-q-tools/python-stubs/
+chmod -R a+w /opt/arduino-uno-q-tools/python-stubs
+```
+
+Then add `/workspace/arduino-uno-q/.vscode/settings.json`:
+
+```json
+{
+    "python.analysis.extraPaths": [
+        "/opt/arduino-uno-q-tools/python-stubs"
+    ],
+    "python.autoComplete.extraPaths": [
+        "/opt/arduino-uno-q-tools/python-stubs"
+    ]
+}
+```
+
+### 5. Running MCU & MPU Tasks in VSCode
+1. **MCU Sketch (`.ino`):**
+   * Open your `.ino` sketch file in VSCode (e.g., `led/led.ino` or `bridge_hello/bridge_hello.ino`).
+   * **To Compile Only:** Press **`Ctrl + Shift + B`** (runs the default build task `Arduino UNO Q: Compile Current Sketch (Dynamic)`).
+   * **To Compile & Upload:** Open the Command Palette (`Ctrl + Shift + P`), select **Tasks: Run Task**, and choose **`Arduino UNO Q: Upload via SSH (Dynamic)`**.
+2. **MPU Python Script (`.py`):**
+   * Open your `.py` script in VSCode (e.g., `bridge_hello/read_mcu.py`).
+   * Open the Command Palette (`Ctrl + Shift + P`), select **Tasks: Run Task**, and choose **`Arduino UNO Q: Run Current Python Script via SSH`**.
+   * Output streams live in the VSCode terminal; press **`Ctrl + C`** to cleanly stop the script on the board.
 
 ---
 
