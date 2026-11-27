@@ -33,7 +33,8 @@ After completing this guide, the folder looks like this (shown with `/`; on Wind
 ├── data/                  # cores + toolchains (data/packages/arduino/...): Zephyr core, compilers, tools
 ├── downloads/             # downloaded core/library archives
 ├── user/                  # sketchbook + installed libraries (user/libraries)
-└── cache/                 # build cache
+├── cache/                 # build cache
+└── python-stubs/          # optional: board's arduino.app_utils + msgpack modules for VSCode Python IntelliSense (Part 5)
 ```
 
 Your sketches live in a separate workspace folder, as in the WSL guide: `/workspace/arduino-uno-q` on macOS and `C:\workspace\arduino-uno-q` on Windows (Part 3).
@@ -724,16 +725,17 @@ Get-Content $env:USERPROFILE\.ssh\id_ed25519.pub | ssh arduino@192.168.7.1 "mkdi
 
 ### 3. Configure VSCode Tasks (`.vscode/tasks.json`)
 
-Create or update `.vscode/tasks.json` in your workspace folder. Both versions below define the same two tasks:
+Create or update `.vscode/tasks.json` in your workspace folder. Both versions below define the same three tasks as Part 7 of the WSL guide:
 
 * **Arduino UNO Q: Compile Current Sketch (Dynamic):** compiles the sketch that's open in the editor (`arduino:zephyr:unoq`).
 * **Arduino UNO Q: Upload via SSH (Dynamic):** compiles, then uses `ssh` and `scp` to copy the `.elf-zsk.bin` payload to the board and flash it with the board's OpenOCD. The OpenOCD command is the one from Part 4, step 6.
+* **Arduino UNO Q: Run Current Python Script via SSH:** copies the currently open `.py` script to `~/unoq_scripts/` on the board via `scp` and runs it live with `python3 -u` over `ssh -t` (so `Ctrl + C` cleanly stops the script on the board).
 
-Both call `arduino-cli` by its full path inside `TC1004B` (as the WSL guide uses `/opt/arduino-uno-q-tools/arduino-cli`) and set `ARDUINO_CONFIG_FILE`. That way, VSCode always uses this copy and its configuration, even if it was started before you set the environment variables.
+Both Arduino tasks call `arduino-cli` by its full path inside `TC1004B` (as the WSL guide uses `/opt/arduino-uno-q-tools/arduino-cli`) and set `ARDUINO_CONFIG_FILE`. That way, VSCode always uses this copy and its configuration, even if it was started before you set the environment variables.
 
 #### macOS
 
-This is the WSL guide's `tasks.json` with the `arduino-cli` path changed. VSCode runs it in your default shell (zsh), which handles the `&&` chaining and the `*.elf-zsk.bin` wildcard exactly as in WSL.
+This matches the WSL guide's `tasks.json` with the `arduino-cli` path changed. VSCode runs it in your default shell (zsh), which handles the `&&` chaining and the `*.elf-zsk.bin` wildcard exactly as in WSL.
 
 ```json
 {
@@ -776,6 +778,16 @@ This is the WSL guide's `tasks.json` with the `arduino-cli` path changed. VSCode
                 "panel": "new"
             },
             "problemMatcher": []
+        },
+        {
+            "label": "Arduino UNO Q: Run Current Python Script via SSH",
+            "type": "shell",
+            "command": "ssh arduino@192.168.7.1 \"mkdir -p ~/unoq_scripts\" && scp \"${file}\" arduino@192.168.7.1:~/unoq_scripts/\"${fileBasename}\" && ssh -t arduino@192.168.7.1 \"python3 -u ~/unoq_scripts/'${fileBasename}'\"",
+            "presentation": {
+                "reveal": "always",
+                "panel": "new"
+            },
+            "problemMatcher": []
         }
     ]
 }
@@ -783,9 +795,9 @@ This is the WSL guide's `tasks.json` with the `arduino-cli` path changed. VSCode
 
 #### Windows
 
-Windows PowerShell 5.1 (VSCode's default shell on Windows) doesn't support `&&`, and `scp` on Windows doesn't expand wildcards like `*.elf-zsk.bin`. So here, the upload task runs the same four steps (compile, create the staging folder, copy, flash) as a **sequence of tasks**, each calling its program directly with no shell quoting involved. If a step fails, the sequence stops there. The three helper steps are hidden (`"hide": true`), so **Tasks: Run Task** only lists the two main tasks.
+Windows PowerShell 5.1 (VSCode's default shell on Windows) doesn't support `&&`, and `scp` on Windows doesn't expand wildcards like `*.elf-zsk.bin`. So here, both the upload task and the Python runner run their steps as a **sequence of tasks**, each calling its program directly (`"type": "process"`) with no shell quoting involved. If a step fails, the sequence stops there. All helper steps are hidden (`"hide": true`), so **Tasks: Run Task** only lists the three main tasks.
 
-The copy step names the payload explicitly as `${fileBasename}.elf-zsk.bin`, which for `led.ino` is `led.ino.elf-zsk.bin`.
+The copy step names the sketch payload explicitly as `${fileBasename}.elf-zsk.bin`, which for `led.ino` is `led.ino.elf-zsk.bin`.
 
 ```json
 {
@@ -879,18 +891,123 @@ The copy step names the payload explicitly as `${fileBasename}.elf-zsk.bin`, whi
                 "isDefault": true
             },
             "problemMatcher": []
+        },
+        {
+            "label": "UNO Q python step 1: create scripts folder",
+            "hide": true,
+            "type": "process",
+            "command": "ssh",
+            "args": [
+                "arduino@192.168.7.1",
+                "mkdir -p ~/unoq_scripts"
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "UNO Q python step 2: copy script",
+            "hide": true,
+            "type": "process",
+            "command": "scp",
+            "args": [
+                "${file}",
+                "arduino@192.168.7.1:~/unoq_scripts/${fileBasename}"
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "UNO Q python step 3: run script",
+            "hide": true,
+            "type": "process",
+            "command": "ssh",
+            "args": [
+                "-t",
+                "arduino@192.168.7.1",
+                "python3 -u ~/unoq_scripts/'${fileBasename}'"
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Arduino UNO Q: Run Current Python Script via SSH",
+            "dependsOrder": "sequence",
+            "dependsOn": [
+                "UNO Q python step 1: create scripts folder",
+                "UNO Q python step 2: copy script",
+                "UNO Q python step 3: run script"
+            ],
+            "problemMatcher": []
         }
     ]
 }
 ```
 
-*(Note: If you use Wi-Fi instead of Ethernet-over-USB, change every `arduino@192.168.7.1` to `arduino@uno-q.local`. There are two on macOS and three on Windows.)*
+*(Note: If you use Wi-Fi instead of Ethernet-over-USB, change every `arduino@192.168.7.1` to `arduino@uno-q.local`. There are six occurrences on both macOS and Windows.)*
 
-### 4. Running Build & Upload Tasks in VSCode
+### 4. (Optional) Enable Python IntelliSense for `arduino.app_utils` (`.vscode/settings.json`)
 
-1. Open your `.ino` sketch file in VSCode (e.g., `led/led.ino`).
-2. **To compile only:** Press **`Ctrl + Shift + B`** (macOS: **`Cmd + Shift + B`**). This runs the default build task, **Arduino UNO Q: Compile Current Sketch (Dynamic)**.
-3. **To compile & upload:** Open the Command Palette (**`Ctrl + Shift + P`**, macOS: **`Cmd + Shift + P`**), select **Tasks: Run Task**, and choose **Arduino UNO Q: Upload via SSH (Dynamic)**.
+If you edit MPU Python scripts (for example, `from arduino.app_utils import App, Bridge`) in your local workspace, copy the board's native `arduino` and `msgpack` modules once into `TC1004B/python-stubs` so VSCode's Python extension (Pylance) provides full autocomplete and type hints with no unresolved-import warnings. *(This assumes you already extracted `arduino.app_utils` on the board as described in Part 2 of the Wi-Fi & MQTT guide.)*
+
+#### macOS
+
+1. Copy the modules from the board into `/Tools/TC1004B/python-stubs`:
+   ```bash
+   mkdir -p /Tools/TC1004B/python-stubs
+   scp -r arduino@192.168.7.1:/usr/local/lib/python3.13/dist-packages/arduino /Tools/TC1004B/python-stubs/
+   scp -r arduino@192.168.7.1:/usr/local/lib/python3.13/dist-packages/msgpack /Tools/TC1004B/python-stubs/
+   ```
+2. Create or update `/workspace/arduino-uno-q/.vscode/settings.json`:
+   ```json
+   {
+       "python.analysis.extraPaths": [
+           "/Tools/TC1004B/python-stubs"
+       ],
+       "python.autoComplete.extraPaths": [
+           "/Tools/TC1004B/python-stubs"
+       ]
+   }
+   ```
+
+#### Windows
+
+1. Copy the modules from the board into `C:\Tools\TC1004B\python-stubs` (PowerShell):
+   ```powershell
+   New-Item -ItemType Directory -Force C:\Tools\TC1004B\python-stubs | Out-Null
+   scp -r "arduino@192.168.7.1:/usr/local/lib/python3.13/dist-packages/arduino" C:\Tools\TC1004B\python-stubs\
+   scp -r "arduino@192.168.7.1:/usr/local/lib/python3.13/dist-packages/msgpack" C:\Tools\TC1004B\python-stubs\
+   ```
+2. Create or update `C:\workspace\arduino-uno-q\.vscode\settings.json`:
+   ```json
+   {
+       "python.analysis.extraPaths": [
+           "C:\\Tools\\TC1004B\\python-stubs"
+       ],
+       "python.autoComplete.extraPaths": [
+           "C:\\Tools\\TC1004B\\python-stubs"
+       ]
+   }
+   ```
+
+### 5. Running MCU & MPU Tasks in VSCode
+
+1. **MCU Sketch (`.ino`):**
+   * Open your `.ino` sketch file in VSCode (e.g., `led/led.ino` or `bridge_hello/bridge_hello.ino`).
+   * **To compile only:** Press **`Ctrl + Shift + B`** (macOS: **`Cmd + Shift + B`**). This runs the default build task, **Arduino UNO Q: Compile Current Sketch (Dynamic)**.
+   * **To compile & upload:** Open the Command Palette (**`Ctrl + Shift + P`**, macOS: **`Cmd + Shift + P`**), select **Tasks: Run Task**, and choose **Arduino UNO Q: Upload via SSH (Dynamic)**.
+2. **MPU Python Script (`.py`):**
+   * Open your `.py` script in VSCode (e.g., `bridge_hello/read_mcu.py` or `mqtt_bridge/mqtt_bridge.py`).
+   * Open the Command Palette (**`Ctrl + Shift + P`**, macOS: **`Cmd + Shift + P`**), select **Tasks: Run Task**, and choose **Arduino UNO Q: Run Current Python Script via SSH**.
+   * Output streams live in the VSCode terminal; press **`Ctrl + C`** to cleanly stop the script on the board.
 
 > [!TIP]
 > If the upload runs but the sketch doesn't start (for example, the LED never blinks), the STM32's Zephyr loader probably doesn't match your installed core. Run the one-time loader update in Part 4, step 4, then upload again.
